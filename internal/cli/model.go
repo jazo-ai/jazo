@@ -4,6 +4,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -299,7 +300,7 @@ func readyOrWaitingForGPU(md *v1alpha1.ModelDeployment) bool {
 	return meta.IsStatusConditionTrue(md.Status.Conditions, v1alpha1.ConditionReady) || waitingForGPU(md)
 }
 
-// reportPrune prints the outcome of product.PruneAllowedModels.
+// reportPrune prints the outcome of pruning allowedModels on a tenant.
 func reportPrune(out, errOut io.Writer, r product.PruneResult) {
 	if len(r.Kept) > 0 {
 		_, _ = fmt.Fprintf(errOut, "Avertissement : modèles autorisés du locataire %s conservés : %s étaient les derniers\n", r.Owner, strings.Join(r.Kept, ", "))
@@ -307,6 +308,55 @@ func reportPrune(out, errOut io.Writer, r product.PruneResult) {
 	if len(r.Removed) > 0 {
 		_, _ = fmt.Fprintf(out, "Modèles retirés des modèles autorisés du locataire %s : %s\n", r.Owner, strings.Join(r.Removed, ", "))
 	}
+}
+
+// pruneDeletedModel removes the names of the deleted md from every tenant that
+// allows them, not only the owner. Shared models are listed on both default
+// and chat; pruning only the owner left chat showing a model that no longer
+// exists. Names another ModelDeployment of the same tenant still declares are
+// kept, and a tenant's list is never emptied.
+func pruneDeletedModel(ctx context.Context, c *product.Client, out, errOut io.Writer, md *v1alpha1.ModelDeployment) error {
+	mds, err := c.ListModelDeployments(ctx)
+	if err != nil {
+		return fmt.Errorf("lecture des modèles déployés : %w", err)
+	}
+	tenants, err := c.ListTenants(ctx)
+	if err != nil {
+		return fmt.Errorf("lecture des locataires : %w", err)
+	}
+	declared := product.DeclaredNames(md)
+	for _, tn := range tenants {
+		var names []string
+		for _, n := range declared {
+			still := false
+			for i := range mds {
+				other := &mds[i]
+				if product.OwnerTenant(other.Namespace) == tn.Name && slices.Contains(product.DeclaredNames(other), n) {
+					still = true
+					break
+				}
+			}
+			if !still {
+				names = append(names, n)
+			}
+		}
+		if len(names) == 0 {
+			continue
+		}
+		removed, err := c.RemoveAllowedModels(ctx, tn.Name, names...)
+		switch {
+		case apierrors.IsNotFound(err):
+			continue
+		case errors.Is(err, product.ErrLastAllowedModels):
+			slices.Sort(names)
+			reportPrune(out, errOut, product.PruneResult{Owner: tn.Name, Kept: names})
+		case err != nil:
+			return fmt.Errorf("mise à jour des modèles autorisés du locataire %s : %w", tn.Name, err)
+		default:
+			reportPrune(out, errOut, product.PruneResult{Owner: tn.Name, Removed: removed})
+		}
+	}
+	return nil
 }
 
 // printPhase reports the outcome of the wait: "prêt" only for a Running model;
@@ -353,12 +403,7 @@ func newModelDeleteCmd() *cobra.Command {
 		}
 		out := cmd.OutOrStdout()
 		_, _ = fmt.Fprintf(out, "Modèle %s supprimé (%s)\n", mdName, ns)
-		pruned, err := product.PruneAllowedModels(ctx, c, md)
-		if err != nil {
-			return err
-		}
-		reportPrune(out, cmd.ErrOrStderr(), pruned)
-		return nil
+		return pruneDeletedModel(ctx, c, out, cmd.ErrOrStderr(), md)
 	})
 	addClusterFlag(cmd, &name)
 	cmd.Flags().StringVar(&tenant, "tenant", "", "locataire de l'instance dédiée")

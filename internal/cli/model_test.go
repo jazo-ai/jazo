@@ -314,6 +314,31 @@ func TestModelDelete_prunesAllowedModels(t *testing.T) {
 	}
 }
 
+// Deleting a shared model must clear it from every tenant that listed it,
+// including chat: otherwise the chat UI keeps offering a model that is gone.
+func TestModelDelete_prunesChatTenantAllowedModels(t *testing.T) {
+	def := tenant("default", "Défaut", 0, 0)
+	def.Spec.AllowedModels = []string{"chat-default", entry, "keep"}
+	chat := tenant("chat", "Interface de chat", 0, 0)
+	chat.Spec.AllowedModels = []string{"chat-default", entry, "keep"}
+	h := newHarness(t, def, chat,
+		modelDeployment("jazo-models", "qwen2-5-0-5b", "Running", 1, 1, 1))
+
+	out := h.ok("model", "delete", "qwen2-5-0-5b")
+	want := "Modèle qwen2-5-0-5b supprimé (jazo-models)\n" +
+		"Modèles retirés des modèles autorisés du locataire chat : chat-default, " + entry + "\n" +
+		"Modèles retirés des modèles autorisés du locataire default : chat-default, " + entry + "\n"
+	if out != want {
+		t.Errorf("stdout = %q, want %q", out, want)
+	}
+	for _, name := range []string{"chat", "default"} {
+		tn, _ := h.c.GetTenant(t.Context(), name)
+		if !slices.Equal(tn.Spec.AllowedModels, []string{"keep"}) {
+			t.Errorf("%s allowedModels = %v, want [keep]", name, tn.Spec.AllowedModels)
+		}
+	}
+}
+
 func TestModelDelete_refusesFluxManagedUnlessForced(t *testing.T) {
 	md := modelDeployment("jazo-models", "qwen2-5-0-5b", "Running", 1, 1, 1)
 	md.Labels = map[string]string{"kustomize.toolkit.fluxcd.io/name": "models"}
