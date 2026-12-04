@@ -214,13 +214,21 @@ func TestVerify_failedKeyReadsAreNotReplayed(t *testing.T) {
 	clock := &fakeClock{t: time.Now()}
 	v := newClockedVerifier(t, iss, clock)
 	iss.Unavailable(true)
-	for i := 0; i < 3; i++ {
-		if _, err := v.Verify(context.Background(), iss.Token()); err == nil {
-			t.Fatal("accepted while down")
+	// go-oidc signals the end of a fetch before it frees its in-flight slot,
+	// so a call made right after a failure may still receive that failure
+	// without a new fetch. A cached failure would never fetch again: each
+	// failure must lead to a new fetch within a few calls.
+	for want := 1; want <= 3; want++ {
+		deadline := time.Now().Add(2 * time.Second)
+		for iss.KeyFetches() < want {
+			if _, err := v.Verify(context.Background(), iss.Token()); err == nil {
+				t.Fatal("accepted while down")
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("keys fetched %d times, want %d (failures are not cached)", iss.KeyFetches(), want)
+			}
+			time.Sleep(time.Millisecond)
 		}
-	}
-	if n := iss.KeyFetches(); n != 3 {
-		t.Fatalf("keys fetched %d times, want 3 (failures are not cached)", n)
 	}
 	iss.Unavailable(false)
 	if _, err := v.Verify(context.Background(), iss.Token()); err != nil {
