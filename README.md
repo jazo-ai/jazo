@@ -18,7 +18,7 @@ Teams want ChatGPT. Security, legal and procurement want the data to stay in-hou
 - **Chat for everyone**: [Open WebUI](https://github.com/open-webui/open-webui) with single sign-on.
 - **Models on CPU or GPU**: [llama.cpp](https://github.com/ggml-org/llama.cpp) on CPU, [vLLM](https://github.com/vllm-project/vllm) on NVIDIA GPUs, from a curated catalogue that records each model's licence.
 - **Multi-team by design**: tenants, API keys and models are Kubernetes resources (`Tenant`, `ApiKey`, `ModelDeployment`), reconciled by the JAZO operator.
-- **GPU sharing**: fractional GPUs between teams with [KAI Scheduler](https://github.com/NVIDIA/KAI-Scheduler), and scale-to-zero with [KEDA](https://keda.sh).
+- **GPU sharing**: fractional GPUs between teams with [KAI Scheduler](https://github.com/NVIDIA/KAI-Scheduler), and request-based autoscaling of model replicas with [KEDA](https://keda.sh).
 - **Governance**:
   - [Keycloak](https://www.keycloak.org) SSO;
   - monthly token quotas per team;
